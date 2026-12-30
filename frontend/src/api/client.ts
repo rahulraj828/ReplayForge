@@ -1,15 +1,26 @@
 import axios from 'axios';
 import type {
+  AlertWebhook,
   ApiEndpoint,
   AssertionRule,
+  BatchRunResponse,
   CapturedRequest,
   DashboardStats,
+  EnvComparisonResponse,
+  EnvironmentItem,
+  ExplanationResult,
   HealthStatus,
   HttpMethod,
+  ParsedCurl,
   ReplayResponse,
+  ScheduleItem,
   SuiteRunResponse,
   TestRun,
   TestScenario,
+  TraceResponse,
+  WorkflowItem,
+  WorkflowRun,
+  WorkflowStep,
 } from '../types';
 
 export const API_BASE = 'http://localhost:5000/api';
@@ -105,6 +116,33 @@ export async function deleteCapture(id: string): Promise<void> {
   await api.delete(`/captures/${id}`);
 }
 
+export async function importCurl(command: string): Promise<ParsedCurl> {
+  const res = await api.post<ParsedCurl>('/captures/import/curl', { command });
+  return res.data;
+}
+
+export async function getTrace(correlationId: string): Promise<TraceResponse> {
+  const res = await api.get<TraceResponse>(
+    `/captures/trace/${encodeURIComponent(correlationId)}`
+  );
+  return res.data;
+}
+
+export async function exportCaptureCurl(id: string): Promise<{ curl: string }> {
+  const res = await api.get<{ curl: string }>(`/captures/${id}/export/curl`);
+  return res.data;
+}
+
+export async function exportCaptureMarkdown(id: string): Promise<{ markdown: string }> {
+  const res = await api.get<{ markdown: string }>(`/captures/${id}/export/markdown`);
+  return res.data;
+}
+
+export async function explainCapture(id: string): Promise<ExplanationResult> {
+  const res = await api.post<ExplanationResult>(`/captures/${id}/explain`);
+  return res.data;
+}
+
 export async function getScenarios(): Promise<TestScenario[]> {
   const res = await api.get<TestScenario[]>('/scenarios');
   return res.data;
@@ -119,6 +157,7 @@ export async function createScenario(payload: {
   headers?: Record<string, string>;
   body?: unknown;
   assertions: AssertionRule[];
+  ignoredPaths?: string[];
 }): Promise<TestScenario> {
   const res = await api.post<TestScenario>('/scenarios', payload);
   return res.data;
@@ -134,6 +173,7 @@ export async function updateScenario(
     headers: Record<string, string>;
     body: unknown;
     assertions: AssertionRule[];
+    ignoredPaths?: string[];
   }
 ): Promise<TestScenario> {
   const res = await api.put<TestScenario>(`/scenarios/${id}`, payload);
@@ -144,9 +184,27 @@ export async function deleteScenario(id: string): Promise<void> {
   await api.delete(`/scenarios/${id}`);
 }
 
+export async function importOpenApi(payload: {
+  spec: unknown;
+  baseUrlOverride?: string;
+}): Promise<{ importedCount: number }> {
+  const res = await api.post<{ importedCount: number }>('/scenarios/import/openapi', payload);
+  return res.data;
+}
+
+export async function pinScenarioBaseline(id: string, runId?: string): Promise<TestScenario> {
+  const res = await api.post<TestScenario>(`/scenarios/${id}/pin-baseline`, { runId });
+  return res.data;
+}
+
+export async function unpinScenarioBaseline(id: string): Promise<TestScenario> {
+  const res = await api.delete<TestScenario>(`/scenarios/${id}/pin-baseline`);
+  return res.data;
+}
+
 export async function runScenario(
   id: string,
-  payload?: { targetBaseUrl?: string }
+  payload?: { targetBaseUrl?: string; environmentId?: string }
 ): Promise<{ scenario: TestScenario; run: TestRun }> {
   const res = await api.post<{ scenario: TestScenario; run: TestRun }>(
     `/scenarios/${id}/run`,
@@ -155,10 +213,28 @@ export async function runScenario(
   return res.data;
 }
 
+export async function runScenarioBatch(
+  id: string,
+  payload: { count: number; targetBaseUrl?: string; environmentId?: string }
+): Promise<BatchRunResponse> {
+  const res = await api.post<BatchRunResponse>(`/scenarios/${id}/run-batch`, payload);
+  return res.data;
+}
+
 export async function runAllScenarios(payload?: {
   targetBaseUrl?: string;
+  environmentId?: string;
 }): Promise<SuiteRunResponse> {
   const res = await api.post<SuiteRunResponse>('/scenarios/run-all', payload ?? {});
+  return res.data;
+}
+
+export async function compareEnvironments(payload: {
+  envAId: string;
+  envBId: string;
+  scenarioIds?: string[];
+}): Promise<EnvComparisonResponse> {
+  const res = await api.post<EnvComparisonResponse>('/scenarios/compare-envs', payload);
   return res.data;
 }
 
@@ -171,9 +247,128 @@ export async function getRuns(params?: {
   return res.data;
 }
 
+export async function explainRun(id: string): Promise<ExplanationResult> {
+  const res = await api.get<ExplanationResult>(`/runs/${id}/explain`);
+  return res.data;
+}
+
 export async function getStats(): Promise<DashboardStats> {
   const res = await api.get<DashboardStats>('/runs/stats');
   return res.data;
+}
+
+export async function getEnvironments(): Promise<EnvironmentItem[]> {
+  const res = await api.get<EnvironmentItem[]>('/environments');
+  return res.data;
+}
+
+export async function createEnvironment(payload: {
+  name: string;
+  baseUrl: string;
+  headers: Record<string, string>;
+  isDefault?: boolean;
+}): Promise<EnvironmentItem> {
+  const res = await api.post<EnvironmentItem>('/environments', payload);
+  return res.data;
+}
+
+export async function updateEnvironment(
+  id: string,
+  payload: {
+    name?: string;
+    baseUrl?: string;
+    headers?: Record<string, string>;
+    isDefault?: boolean;
+  }
+): Promise<EnvironmentItem> {
+  const res = await api.put<EnvironmentItem>(`/environments/${id}`, payload);
+  return res.data;
+}
+
+export async function deleteEnvironment(id: string): Promise<void> {
+  await api.delete(`/environments/${id}`);
+}
+
+export async function getWorkflows(): Promise<WorkflowItem[]> {
+  const res = await api.get<WorkflowItem[]>('/workflows');
+  return res.data;
+}
+
+export async function createWorkflow(payload: {
+  name: string;
+  description?: string;
+  steps: WorkflowStep[];
+}): Promise<WorkflowItem> {
+  const res = await api.post<WorkflowItem>('/workflows', payload);
+  return res.data;
+}
+
+export async function deleteWorkflow(id: string): Promise<void> {
+  await api.delete(`/workflows/${id}`);
+}
+
+export async function getWorkflowRuns(id: string): Promise<WorkflowRun[]> {
+  const res = await api.get<WorkflowRun[]>(`/workflows/${id}/runs`);
+  return res.data;
+}
+
+export async function runWorkflow(
+  id: string,
+  payload?: { environmentId?: string; targetBaseUrl?: string; stopOnFailure?: boolean }
+): Promise<WorkflowRun> {
+  const res = await api.post<WorkflowRun>(`/workflows/${id}/run`, payload ?? {});
+  return res.data;
+}
+
+export async function getWebhooks(): Promise<AlertWebhook[]> {
+  const res = await api.get<AlertWebhook[]>('/webhooks');
+  return res.data;
+}
+
+export async function createWebhook(payload: {
+  name: string;
+  url: string;
+  channelType: string;
+}): Promise<AlertWebhook> {
+  const res = await api.post<AlertWebhook>('/webhooks', payload);
+  return res.data;
+}
+
+export async function testWebhooks(): Promise<{ sent: boolean }> {
+  const res = await api.post<{ sent: boolean }>('/webhooks/test');
+  return res.data;
+}
+
+export async function toggleWebhook(id: string, enabled: boolean): Promise<AlertWebhook> {
+  const res = await api.patch<AlertWebhook>(`/webhooks/${id}`, { enabled });
+  return res.data;
+}
+
+export async function deleteWebhook(id: string): Promise<void> {
+  await api.delete(`/webhooks/${id}`);
+}
+
+export async function getSchedules(): Promise<ScheduleItem[]> {
+  const res = await api.get<ScheduleItem[]>('/schedules');
+  return res.data;
+}
+
+export async function createSchedule(payload: {
+  name: string;
+  intervalMinutes: number;
+  environmentId?: string;
+}): Promise<ScheduleItem> {
+  const res = await api.post<ScheduleItem>('/schedules', payload);
+  return res.data;
+}
+
+export async function toggleSchedule(id: string, enabled: boolean): Promise<ScheduleItem> {
+  const res = await api.patch<ScheduleItem>(`/schedules/${id}`, { enabled });
+  return res.data;
+}
+
+export async function deleteSchedule(id: string): Promise<void> {
+  await api.delete(`/schedules/${id}`);
 }
 
 export async function getMockBugMode(): Promise<{ bugMode: boolean } | null> {

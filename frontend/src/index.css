@@ -97,3 +97,13 @@ html.light .bg-black\/70 {
 html.light .shadow-2xl {
   box-shadow: 0 24px 60px -12px rgb(20 19 17 / 0.18);
 }
+
+/* dark-gold-cta-fix: obsidian text on solid champagne-gold buttons in dark mode */
+html.dark .bg-indigo-600 {
+  color: #0b0b0d;
+  font-weight: 600;
+}
+
+html.dark .bg-indigo-600 svg {
+  color: #0b0b0d;
+}

@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env
+*.log
+
+backend/.env
+frontend/.env
+ci-report.json
+junit-report.xml
+.DS_Store

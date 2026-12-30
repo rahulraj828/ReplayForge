@@ -7,13 +7,14 @@ app.use(express.json());
 
 let bugMode = true;
 let flakyCounter = 0;
+const ordersStore = new Map<string, Record<string, unknown>>();
 
 app.get('/health', (_req: Request, res: Response) => {
   res.json({ service: 'Mock Target API', status: 'ok', bugMode });
 });
 
 app.get('/admin/bug-mode', (_req: Request, res: Response) => {
-  res.json({ bugMode, flakyCounter });
+  res.json({ bugMode, flakyCounter, storedOrders: ordersStore.size });
 });
 
 app.post('/admin/bug-mode', (req: Request, res: Response) => {
@@ -21,7 +22,14 @@ app.post('/admin/bug-mode', (req: Request, res: Response) => {
   res.json({ message: `Bug mode set to ${bugMode}`, bugMode });
 });
 
-// Demonstrates sensitive-data redaction + reproducible 500 bug
+app.post('/api/auth/login', (req: Request, res: Response) => {
+  const email = String(req.body?.email ?? 'demo@replayforge.local');
+  res.json({
+    token: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJyZWFsdXNlci0xIn0.mockSig987654321',
+    user: { email, role: 'tester' },
+  });
+});
+
 app.post('/api/orders', (req: Request, res: Response): void => {
   const correlationId = req.headers['x-correlation-id'] ?? null;
   const item = String(req.body?.item ?? 'Unknown Item');
@@ -39,8 +47,9 @@ app.post('/api/orders', (req: Request, res: Response): void => {
     return;
   }
 
-  res.status(201).json({
-    orderId: `ORD-${Date.now()}`,
+  const orderId = `ORD-${Date.now()}`;
+  const order = {
+    orderId,
     item,
     quantity,
     amount,
@@ -48,20 +57,17 @@ app.post('/api/orders', (req: Request, res: Response): void => {
     status: 'CONFIRMED',
     authReceived: Boolean(req.headers.authorization),
     correlationId,
-  });
+  };
+  ordersStore.set(orderId, order);
+  res.status(201).json(order);
 });
 
-// Intermittent 503 failure every 2nd request when bugMode is ON
 app.get('/api/orders/flaky', (req: Request, res: Response): void => {
   flakyCounter += 1;
   const correlationId = req.headers['x-correlation-id'] ?? null;
 
   if (bugMode && flakyCounter % 2 === 0) {
-    res.status(503).json({
-      error: 'Service Temporarily Unavailable',
-      attempt: flakyCounter,
-      correlationId,
-    });
+    res.status(503).json({ error: 'Service Temporarily Unavailable', attempt: flakyCounter, correlationId });
     return;
   }
 
@@ -73,7 +79,17 @@ app.get('/api/orders/flaky', (req: Request, res: Response): void => {
   });
 });
 
-// Schema drift example (useful for Step 3 JSON diff & assertions)
+app.get('/api/orders/:orderId', (req: Request, res: Response): void => {
+  const raw = req.params.orderId;
+  const orderId = Array.isArray(raw) ? raw[0] : raw;
+  const found = ordersStore.get(orderId);
+  if (!found) {
+    res.status(404).json({ error: 'Order not found', orderId });
+    return;
+  }
+  res.json({ ...found, verifiedAuth: Boolean(req.headers.authorization) });
+});
+
 app.get('/api/schema-drift', (_req: Request, res: Response) => {
   if (bugMode) {
     res.json({ id: 101, total_price: 499 });
@@ -82,7 +98,6 @@ app.get('/api/schema-drift', (_req: Request, res: Response) => {
   res.json({ id: 101, totalPrice: 499, currency: 'INR' });
 });
 
-// Slow endpoint for testing timeout capture
 app.get('/api/slow', async (req: Request, res: Response) => {
   const requested = Number(req.query.delay ?? 3500);
   const delayMs = Number.isFinite(requested) ? Math.min(Math.max(requested, 0), 10000) : 3500;

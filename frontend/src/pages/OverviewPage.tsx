@@ -4,9 +4,11 @@ import {
   AlertOctagon,
   CheckCircle2,
   Clock,
+  Globe,
   Layers,
   Play,
   Server,
+  Workflow,
 } from 'lucide-react';
 import { extractErrorMessage, getStats, runAllScenarios } from '../api/client';
 import type { DashboardStats, TabId } from '../types';
@@ -31,8 +33,7 @@ export function OverviewPage({
   async function load() {
     setLoading(true);
     try {
-      const data = await getStats();
-      setStats(data);
+      setStats(await getStats());
     } catch (err) {
       setBanner({ type: 'err', text: extractErrorMessage(err) });
     } finally {
@@ -64,50 +65,17 @@ export function OverviewPage({
 
   const chartRuns = stats ? [...stats.recentRuns].reverse() : [];
   const maxMs = Math.max(50, ...chartRuns.map((r) => r.duration_ms || 0));
+  const pct = stats?.latencyPercentiles;
 
   const cards = [
-    {
-      label: 'Endpoints',
-      value: stats?.endpointsCount ?? 0,
-      icon: Server,
-      accent: 'text-sky-400',
-      tab: 'endpoints' as TabId,
-    },
-    {
-      label: 'Captured Requests',
-      value: stats?.capturesCount ?? 0,
-      icon: Activity,
-      accent: 'text-indigo-400',
-      tab: 'captures' as TabId,
-    },
-    {
-      label: 'Failures Captured',
-      value: stats?.failuresCount ?? 0,
-      icon: AlertOctagon,
-      accent: 'text-rose-400',
-      tab: 'captures' as TabId,
-    },
-    {
-      label: 'Test Scenarios',
-      value: stats?.scenariosCount ?? 0,
-      icon: Layers,
-      accent: 'text-violet-400',
-      tab: 'scenarios' as TabId,
-    },
-    {
-      label: 'Pass Rate',
-      value: `${stats?.passRate ?? 0}%`,
-      icon: CheckCircle2,
-      accent: 'text-emerald-400',
-      tab: 'runs' as TabId,
-    },
-    {
-      label: 'Avg Latency',
-      value: `${stats?.avgDurationMs ?? 0} ms`,
-      icon: Clock,
-      accent: 'text-amber-400',
-      tab: 'runs' as TabId,
-    },
+    { label: 'Endpoints', value: stats?.endpointsCount ?? 0, icon: Server, accent: 'text-slate-400', tab: 'endpoints' as TabId },
+    { label: 'Captures', value: stats?.capturesCount ?? 0, icon: Activity, accent: 'text-slate-400', tab: 'captures' as TabId },
+    { label: 'Failures', value: stats?.failuresCount ?? 0, icon: AlertOctagon, accent: 'text-rose-400', tab: 'captures' as TabId },
+    { label: 'Scenarios', value: stats?.scenariosCount ?? 0, icon: Layers, accent: 'text-slate-400', tab: 'scenarios' as TabId },
+    { label: 'Workflows', value: stats?.workflowsCount ?? 0, icon: Workflow, accent: 'text-slate-400', tab: 'workflows' as TabId },
+    { label: 'Envs', value: stats?.environmentsCount ?? 0, icon: Globe, accent: 'text-slate-400', tab: 'environments' as TabId },
+    { label: 'Pass Rate', value: `${stats?.passRate ?? 0}%`, icon: CheckCircle2, accent: 'text-emerald-400', tab: 'runs' as TabId },
+    { label: 'Avg Latency', value: `${stats?.avgDurationMs ?? 0} ms`, icon: Clock, accent: 'text-indigo-400', tab: 'runs' as TabId },
   ];
 
   return (
@@ -116,7 +84,7 @@ export function OverviewPage({
         <div>
           <h2 className="text-xl font-semibold text-white">Platform Overview</h2>
           <p className="text-sm text-slate-400">
-            Real-time snapshot of captured failures, regression suites, and latency trends.
+            Real-time snapshot of captured failures, regression suites, chained workflows, and tail latencies.
           </p>
         </div>
         <button
@@ -141,7 +109,7 @@ export function OverviewPage({
         </div>
       )}
 
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
         {cards.map((c) => {
           const Icon = c.icon;
           return (
@@ -162,6 +130,25 @@ export function OverviewPage({
         })}
       </div>
 
+      {pct && pct.count > 0 && (
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 p-4 rounded-xl bg-slate-900 border border-slate-800">
+          {[
+            { label: 'MIN', val: pct.min },
+            { label: 'P50', val: pct.p50 },
+            { label: 'P95', val: pct.p95 },
+            { label: 'P99', val: pct.p99 },
+            { label: 'MAX', val: pct.max },
+          ].map((item) => (
+            <div key={item.label} className="text-center sm:text-left">
+              <p className="text-[10px] font-semibold tracking-wider text-slate-400">
+                {item.label} LATENCY
+              </p>
+              <p className="text-lg font-mono font-semibold text-white">{item.val} ms</p>
+            </div>
+          ))}
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
         <div className="lg:col-span-2 p-5 rounded-xl bg-slate-900 border border-slate-800">
           <div className="flex items-center justify-between mb-4">
@@ -181,7 +168,8 @@ export function OverviewPage({
                   x2="360"
                   y1={145 - Math.min(130, (stats.avgDurationMs / maxMs) * 130)}
                   y2={145 - Math.min(130, (stats.avgDurationMs / maxMs) * 130)}
-                  stroke="#64748b"
+                  stroke="var(--color-slate-400)"
+                  strokeOpacity="0.5"
                   strokeDasharray="4 4"
                   strokeWidth="1"
                 />

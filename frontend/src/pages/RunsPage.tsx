@@ -1,10 +1,17 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, History, RefreshCw } from 'lucide-react';
-import { extractErrorMessage, getRuns, getScenarios } from '../api/client';
-import type { TestRun, TestScenario } from '../types';
+import { ArrowRight, History, Pin, RefreshCw, Sparkles } from 'lucide-react';
+import {
+  explainRun,
+  extractErrorMessage,
+  getRuns,
+  getScenarios,
+  pinScenarioBaseline,
+} from '../api/client';
+import type { ExplanationResult, TestRun, TestScenario } from '../types';
 import {
   AssertionList,
   DiffViewer,
+  ExplainModal,
   formatTimeShort,
   JsonViewer,
   MethodBadge,
@@ -25,6 +32,12 @@ export function RunsPage({
   const [statusFilter, setStatusFilter] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(initialRunId);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [explainOpen, setExplainOpen] = useState(false);
+  const [explainLoading, setExplainLoading] = useState(false);
+  const [explainError, setExplainError] = useState<string | null>(null);
+  const [explainResult, setExplainResult] = useState<ExplanationResult | null>(null);
 
   useEffect(() => {
     setScenarioFilter(initialScenarioId ?? '');
@@ -58,13 +71,40 @@ export function RunsPage({
 
   const selected = runs.find((r) => r.id === selectedId) ?? null;
 
+  async function handlePinBaseline() {
+    if (!selected) return;
+    setError(null);
+    setNotice(null);
+    try {
+      await pinScenarioBaseline(selected.scenario_id, selected.id);
+      setNotice('Pinned this run as Golden Baseline. Future runs will diff against it.');
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    }
+  }
+
+  async function handleExplain() {
+    if (!selected) return;
+    setExplainOpen(true);
+    setExplainLoading(true);
+    setExplainError(null);
+    setExplainResult(null);
+    try {
+      setExplainResult(await explainRun(selected.id));
+    } catch (err) {
+      setExplainError(extractErrorMessage(err));
+    } finally {
+      setExplainLoading(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-semibold text-white">Execution History &amp; JSON Diff</h2>
           <p className="text-sm text-slate-400">
-            Inspect assertion results, schema changes, and response diffs across regression runs.
+            Inspect assertions, Golden Baseline diffs, ignored volatile paths, and root-cause analyses.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -105,6 +145,11 @@ export function RunsPage({
           {error}
         </div>
       )}
+      {notice && (
+        <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300">
+          {notice}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div className="lg:col-span-4 rounded-xl bg-slate-900 border border-slate-800 max-h-[680px] overflow-y-auto divide-y divide-slate-800/70">
@@ -117,7 +162,10 @@ export function RunsPage({
             runs.map((r) => (
               <button
                 key={r.id}
-                onClick={() => setSelectedId(r.id)}
+                onClick={() => {
+                  setSelectedId(r.id);
+                  setNotice(null);
+                }}
                 className={`w-full text-left p-3 transition-colors ${
                   selectedId === r.id
                     ? 'bg-indigo-500/15 border-l-2 border-indigo-400'
@@ -154,7 +202,7 @@ export function RunsPage({
             </div>
           ) : (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-800 pb-4">
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     {selected.scenario_method && <MethodBadge method={selected.scenario_method} />}
@@ -164,12 +212,26 @@ export function RunsPage({
                     <RunStatusBadge status={selected.status} />
                   </div>
                   <p className="text-xs font-mono text-slate-400">{selected.scenario_url}</p>
+                  <div className="flex flex-wrap items-center gap-2 pt-1.5">
+                    <button
+                      onClick={() => void handlePinBaseline()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white"
+                    >
+                      <Pin className="w-3.5 h-3.5" /> Pin as Golden Baseline
+                    </button>
+                    <button
+                      onClick={() => void handleExplain()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-500/15 text-amber-300 hover:bg-amber-500/25 border border-amber-500/30"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" /> Explain Failure
+                    </button>
+                  </div>
                 </div>
                 <div className="text-right font-mono text-xs text-slate-300 space-y-0.5">
                   <div className="inline-flex items-center gap-1.5">
                     {selected.diff_summary?.statusChanged && (
                       <>
-                        <StatusBadge status={selected.diff_summary.baselineStatus} />
+                        <StatusBadge status={selected.diff_summary.baselineStatus ?? null} />
                         <ArrowRight className="w-3 h-3 text-slate-500" />
                       </>
                     )}
@@ -205,6 +267,15 @@ export function RunsPage({
           )}
         </div>
       </div>
+
+      {explainOpen && (
+        <ExplainModal
+          result={explainResult}
+          loading={explainLoading}
+          error={explainError}
+          onClose={() => setExplainOpen(false)}
+        />
+      )}
     </div>
   );
 }

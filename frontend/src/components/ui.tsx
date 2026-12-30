@@ -1,14 +1,18 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
+  Copy,
   Minus,
   Plus,
   RefreshCw,
+  ShieldCheck,
+  Sparkles,
   X,
   XCircle,
 } from 'lucide-react';
-import type { AssertionResult, DiffSummary } from '../types';
+import type { AssertionResult, DiffSummary, ExplanationResult } from '../types';
 
 export function MethodBadge({ method }: { method: string }) {
   const m = method.toUpperCase();
@@ -82,6 +86,31 @@ export function RunStatusBadge({ status }: { status: 'PASSED' | 'FAILED' | 'ERRO
   );
 }
 
+export function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }) {
+  const [copied, setCopied] = useState(false);
+
+  async function handleCopy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      setCopied(false);
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => void handleCopy()}
+      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white transition-colors"
+    >
+      {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+      {copied ? 'Copied' : label}
+    </button>
+  );
+}
+
 export function JsonViewer({
   data,
   emptyLabel = 'No payload',
@@ -105,7 +134,7 @@ export function JsonViewer({
       className={`rounded-lg bg-slate-950 border border-slate-800 p-3 text-xs font-mono leading-relaxed overflow-auto ${maxHeight}`}
     >
       {lines.map((line, i) => {
-        const isRedacted = line.includes('[REDACTED]');
+        const isRedacted = line.includes('[REDACTED');
         return (
           <div
             key={i}
@@ -132,24 +161,45 @@ export function DiffViewer({ diff }: { diff: DiffSummary | null }) {
   if (!diff || diff.baselineSource === 'none') {
     return (
       <div className="rounded-lg bg-slate-950 border border-slate-800 p-3 text-xs text-slate-400">
-        First execution recorded as baseline. Run this scenario again to inspect response diffs.
+        First execution recorded as baseline. Run this scenario again or pin a Golden Baseline to inspect response diffs.
       </div>
     );
   }
 
   const sourceLabel =
-    diff.baselineSource === 'source_capture' ? 'Source Capture' : 'Previous Run';
+    diff.baselineSource === 'golden_baseline'
+      ? 'Golden Baseline'
+      : diff.baselineSource === 'source_capture'
+        ? 'Source Capture'
+        : diff.baselineSource === 'previous_run'
+          ? 'Previous Run'
+          : 'Comparison';
 
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
-        <span>Compared against:</span>
-        <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 font-medium">
-          {sourceLabel}
-        </span>
+        {diff.baselineSource && (
+          <>
+            <span>Compared against:</span>
+            <span
+              className={`px-2 py-0.5 rounded font-medium border ${
+                diff.baselineSource === 'golden_baseline'
+                  ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
+                  : 'bg-slate-800 text-slate-200 border-slate-700'
+              }`}
+            >
+              {sourceLabel}
+            </span>
+          </>
+        )}
         {diff.statusChanged && (
           <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 font-mono">
             HTTP {diff.baselineStatus ?? 'ERR'} -&gt; {diff.newStatus ?? 'ERR'}
+          </span>
+        )}
+        {diff.ignoredPaths && diff.ignoredPaths.length > 0 && (
+          <span className="px-2 py-0.5 rounded bg-slate-800/80 text-slate-300 font-mono text-[11px]">
+            ignored: {diff.ignoredPaths.join(', ')}
           </span>
         )}
         <span className="ml-auto font-mono">
@@ -257,7 +307,7 @@ export function Modal({
 }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-      <div className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl">
+      <div className="w-full max-w-3xl max-h-[90vh] flex flex-col rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl">
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800">
           <h3 className="text-base font-semibold text-white">{title}</h3>
           <button
@@ -271,6 +321,94 @@ export function Modal({
         <div className="p-5 overflow-y-auto">{children}</div>
       </div>
     </div>
+  );
+}
+
+export function ExplainModal({
+  result,
+  loading,
+  error,
+  onClose,
+}: {
+  result: ExplanationResult | null;
+  loading: boolean;
+  error: string | null;
+  onClose: () => void;
+}) {
+  return (
+    <Modal title="Failure Root-Cause Explanation" onClose={onClose}>
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/30">
+            <ShieldCheck className="w-3.5 h-3.5" /> Redacted before analysis
+          </span>
+          {result && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+              <Sparkles className="w-3.5 h-3.5" />
+              {result.source === 'gemini' ? 'Gemini AI' : 'Heuristic Analyzer'}
+            </span>
+          )}
+        </div>
+
+        {loading && (
+          <div className="py-10 text-center text-sm text-slate-400">
+            Analyzing redacted snapshot...
+          </div>
+        )}
+
+        {error && (
+          <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
+            {error}
+          </div>
+        )}
+
+        {result && !loading && (
+          <div className="space-y-4 text-sm">
+            <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
+              <p className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                Summary
+              </p>
+              <p className="text-slate-100">{result.summary}</p>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
+              <p className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                Probable Root Cause
+              </p>
+              <p className="text-slate-200 text-xs leading-relaxed font-mono">
+                {result.probableRootCause}
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                Suggested Fixes
+              </p>
+              <ul className="space-y-1.5 text-xs text-slate-200 list-disc pl-5">
+                {result.suggestedFixes.map((fix, i) => (
+                  <li key={i}>{fix}</li>
+                ))}
+              </ul>
+            </div>
+
+            {result.suggestedAssertions.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <p className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+                    Recommended Assertions
+                  </p>
+                  <CopyButton
+                    text={JSON.stringify(result.suggestedAssertions, null, 2)}
+                    label="Copy JSON"
+                  />
+                </div>
+                <JsonViewer data={result.suggestedAssertions} maxHeight="max-h-48" />
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </Modal>
   );
 }
 

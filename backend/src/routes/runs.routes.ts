@@ -1,26 +1,22 @@
 import { Router, Request, Response } from 'express';
 import { pool } from '../config/db';
+import { getParam } from '../utils/httpExecutor';
+import { computePercentiles } from '../utils/stats';
+import { explainFailureWithAI } from '../utils/aiExplainer';
 
 const router = Router();
 
-function isInvalidUuid(err: unknown): boolean {
-  return (
-    typeof err === 'object' &&
-    err !== null &&
-    'code' in err &&
-    (err as { code?: unknown }).code === '22P02'
-  );
-}
-
 router.get('/stats', async (_req: Request, res: Response): Promise<void> => {
   try {
-    const [countsRes, runStatsRes, recentRes] = await Promise.all([
+    const [countsRes, runStatsRes, recentRes, latenciesRes] = await Promise.all([
       pool.query(`
         SELECT
           (SELECT COUNT(*)::int FROM endpoints) AS endpoints_count,
           (SELECT COUNT(*)::int FROM captured_requests) AS captures_count,
           (SELECT COUNT(*)::int FROM captured_requests WHERE is_failure = TRUE) AS failures_count,
-          (SELECT COUNT(*)::int FROM test_scenarios) AS scenarios_count
+          (SELECT COUNT(*)::int FROM test_scenarios) AS scenarios_count,
+          (SELECT COUNT(*)::int FROM workflows) AS workflows_count,
+          (SELECT COUNT(*)::int FROM environments) AS environments_count
       `),
       pool.query(`
         SELECT
@@ -40,29 +36,64 @@ router.get('/stats', async (_req: Request, res: Response): Promise<void> => {
         ORDER BY r.executed_at DESC
         LIMIT 15
       `),
+      pool.query('SELECT duration_ms FROM test_runs ORDER BY executed_at DESC LIMIT 200'),
     ]);
 
     const counts = countsRes.rows[0];
     const rs = runStatsRes.rows[0];
     const passRate = rs.runs_count > 0 ? Math.round((rs.passed_runs / rs.runs_count) * 100) : 0;
+    const latencyPercentiles = computePercentiles(
+      latenciesRes.rows.map((r) => Number(r.duration_ms ?? 0))
+    );
 
     res.json({
       endpointsCount: counts.endpoints_count,
       capturesCount: counts.captures_count,
       failuresCount: counts.failures_count,
       scenariosCount: counts.scenarios_count,
+      workflowsCount: counts.workflows_count,
+      environmentsCount: counts.environments_count,
       runsCount: rs.runs_count,
       passedRuns: rs.passed_runs,
       failedRuns: rs.failed_runs,
       errorRuns: rs.error_runs,
       passRate,
       avgDurationMs: rs.avg_duration_ms,
+      latencyPercentiles,
       recentRuns: recentRes.rows,
     });
   } catch (err) {
-    res.status(500).json({
-      error: err instanceof Error ? err.message : 'Failed to load stats',
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load stats' });
+  }
+});
+
+router.get('/:id/explain', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const id = getParam(req.params.id);
+    const result = await pool.query(
+      `SELECT r.*, s.method, s.url, s.request_body
+       FROM test_runs r
+       JOIN test_scenarios s ON s.id = r.scenario_id
+       WHERE r.id = $1`,
+      [id]
+    );
+    if (result.rows.length === 0) {
+      res.status(404).json({ error: 'Run not found' });
+      return;
+    }
+    const r = result.rows[0];
+    const explanation = await explainFailureWithAI({
+      method: r.method,
+      url: r.url,
+      status: r.actual_status,
+      requestBody: r.request_body,
+      responseBody: r.actual_body,
+      durationMs: r.duration_ms,
+      diffSummary: r.diff_summary,
     });
+    res.json(explanation);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to explain run' });
   }
 });
 
@@ -98,16 +129,9 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
        LIMIT $${params.length}`,
       params
     );
-
     res.json(result.rows);
   } catch (err) {
-    if (isInvalidUuid(err)) {
-      res.status(400).json({ error: 'Invalid scenarioId filter UUID format' });
-      return;
-    }
-    res.status(500).json({
-      error: err instanceof Error ? err.message : 'Failed to fetch test runs',
-    });
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to fetch test runs' });
   }
 });
 

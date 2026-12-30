@@ -1,32 +1,50 @@
-import { useEffect, useState } from 'react';
-import type { FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   ArrowRight,
   BookmarkPlus,
+  FileText,
+  GitBranch,
   Play,
   RefreshCw,
   Send,
   ShieldCheck,
+  Sparkles,
+  Terminal,
   Trash2,
 } from 'lucide-react';
 import {
   createScenario,
   deleteCapture,
   executeCapture,
+  explainCapture,
+  exportCaptureCurl,
+  exportCaptureMarkdown,
   extractErrorMessage,
   getCaptures,
   getEndpoints,
+  getTrace,
+  importCurl,
   replayCapture,
 } from '../api/client';
 import type {
   ApiEndpoint,
   AssertionRule,
   CapturedRequest,
+  ExplanationResult,
   HttpMethod,
   ReplayComparison,
+  TraceResponse,
 } from '../types';
 import { AssertionBuilder } from '../components/AssertionBuilder';
-import { formatTimeShort, JsonViewer, MethodBadge, Modal, StatusBadge } from '../components/ui';
+import {
+  CopyButton,
+  ExplainModal,
+  formatTimeShort,
+  JsonViewer,
+  MethodBadge,
+  Modal,
+  StatusBadge,
+} from '../components/ui';
 
 const METHODS: HttpMethod[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
 
@@ -46,7 +64,6 @@ export function CapturesPage({
   const [methodFilter, setMethodFilter] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  // Execute form
   const [endpointId, setEndpointId] = useState('');
   const [method, setMethod] = useState<HttpMethod>('POST');
   const [url, setUrl] = useState('http://localhost:5001/api/orders');
@@ -67,18 +84,30 @@ export function CapturesPage({
   );
   const [executing, setExecuting] = useState(false);
 
-  // Replay panel
   const [replayBaseUrl, setReplayBaseUrl] = useState('');
   const [replayHeadersText, setReplayHeadersText] = useState('');
   const [replaying, setReplaying] = useState(false);
   const [replayBanner, setReplayBanner] = useState<ReplayComparison | null>(null);
 
-  // Save as scenario modal
   const [scenarioModalOpen, setScenarioModalOpen] = useState(false);
   const [scName, setScName] = useState('');
   const [scDesc, setScDesc] = useState('');
+  const [scIgnored, setScIgnored] = useState('orderId, correlationId');
   const [scRules, setScRules] = useState<AssertionRule[]>([]);
   const [savingScenario, setSavingScenario] = useState(false);
+
+  const [curlModalOpen, setCurlModalOpen] = useState(false);
+  const [curlInput, setCurlInput] = useState(
+    "curl -X POST 'http://localhost:5001/api/orders' -H 'Authorization: Bearer demo-jwt' -d '{\"item\":\"Headset\",\"quantity\":1,\"amount\":2200}'"
+  );
+  const [importingCurl, setImportingCurl] = useState(false);
+
+  const [exportModal, setExportModal] = useState<{ title: string; text: string } | null>(null);
+  const [traceModal, setTraceModal] = useState<TraceResponse | null>(null);
+  const [explainOpen, setExplainOpen] = useState(false);
+  const [explainLoading, setExplainLoading] = useState(false);
+  const [explainError, setExplainError] = useState<string | null>(null);
+  const [explainResult, setExplainResult] = useState<ExplanationResult | null>(null);
 
   async function loadCaptures() {
     try {
@@ -171,6 +200,25 @@ export function CapturesPage({
     }
   }
 
+  async function handleImportCurl(e: FormEvent) {
+    e.preventDefault();
+    setImportingCurl(true);
+    setError(null);
+    try {
+      const parsed = await importCurl(curlInput);
+      setEndpointId('');
+      setMethod(parsed.method);
+      setUrl(parsed.url);
+      setHeadersText(JSON.stringify(parsed.headers ?? {}, null, 2));
+      setBodyText(parsed.body ? JSON.stringify(parsed.body, null, 2) : '');
+      setCurlModalOpen(false);
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    } finally {
+      setImportingCurl(false);
+    }
+  }
+
   async function handleReplay() {
     if (!selected) return;
     setError(null);
@@ -205,6 +253,50 @@ export function CapturesPage({
     }
   }
 
+  async function handleExportCurl() {
+    if (!selected) return;
+    try {
+      const res = await exportCaptureCurl(selected.id);
+      setExportModal({ title: 'Export as cURL Command', text: res.curl });
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    }
+  }
+
+  async function handleExportMarkdown() {
+    if (!selected) return;
+    try {
+      const res = await exportCaptureMarkdown(selected.id);
+      setExportModal({ title: 'Export Markdown Bug Report (GitHub Issue)', text: res.markdown });
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    }
+  }
+
+  async function handleOpenTrace() {
+    if (!selected?.correlation_id) return;
+    try {
+      setTraceModal(await getTrace(selected.correlation_id));
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    }
+  }
+
+  async function handleExplain() {
+    if (!selected) return;
+    setExplainOpen(true);
+    setExplainLoading(true);
+    setExplainError(null);
+    setExplainResult(null);
+    try {
+      setExplainResult(await explainCapture(selected.id));
+    } catch (err) {
+      setExplainError(extractErrorMessage(err));
+    } finally {
+      setExplainLoading(false);
+    }
+  }
+
   async function handleDeleteCapture(id: string) {
     try {
       await deleteCapture(id);
@@ -227,6 +319,7 @@ export function CapturesPage({
     })();
     setScName(`${selected.method} ${pathName} Regression`);
     setScDesc('Promoted from captured execution');
+    setScIgnored('orderId, correlationId');
     const expectedStatus =
       selected.response_status && selected.response_status < 400
         ? selected.response_status
@@ -245,6 +338,7 @@ export function CapturesPage({
         description: scDesc,
         sourceCaptureId: selected.id,
         assertions: scRules,
+        ignoredPaths: scIgnored.split(',').map((s) => s.trim()).filter(Boolean),
       });
       setScenarioModalOpen(false);
       onMutated();
@@ -255,18 +349,31 @@ export function CapturesPage({
     }
   }
 
+  const maxTraceMs = Math.max(
+    1,
+    ...(traceModal?.events.map((ev) => Number(ev.duration_ms ?? 1)) ?? [1])
+  );
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-semibold text-white">Capture, Redact &amp; Replay</h2>
           <p className="text-sm text-slate-400">
-            Execute live requests with automatic sensitive-data masking and deterministic failure replay.
+            Execute live requests, intercept via proxy (:5050), import cURL, inspect traces, and export bug reports.
           </p>
         </div>
-        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs bg-amber-500/10 text-amber-300 border border-amber-500/30">
-          <ShieldCheck className="w-3.5 h-3.5" /> Auto-redaction active
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => setCurlModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700"
+          >
+            <Terminal className="w-3.5 h-3.5 text-indigo-400" /> Import cURL
+          </button>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs bg-amber-500/10 text-amber-300 border border-amber-500/30">
+            <ShieldCheck className="w-3.5 h-3.5" /> Deep redaction active
+          </span>
+        </div>
       </div>
 
       {error && (
@@ -433,26 +540,24 @@ export function CapturesPage({
             </div>
           ) : (
             <>
-              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-800 pb-4">
-                <div className="space-y-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <MethodBadge method={selected.method} />
-                    <StatusBadge status={selected.response_status} />
-                    <span className="text-xs font-mono text-slate-300">
-                      {selected.duration_ms ?? 0} ms
+              <div className="space-y-3 border-b border-slate-800 pb-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <MethodBadge method={selected.method} />
+                  <StatusBadge status={selected.response_status} />
+                  <span className="text-xs font-mono text-slate-300">
+                    {selected.duration_ms ?? 0} ms
+                  </span>
+                  {selected.is_failure && (
+                    <span className="px-2 py-0.5 rounded-full text-[11px] bg-rose-500/20 text-rose-300 border border-rose-500/30">
+                      FAILURE
                     </span>
-                    {selected.is_failure && (
-                      <span className="px-2 py-0.5 rounded-full text-[11px] bg-rose-500/20 text-rose-300 border border-rose-500/30">
-                        FAILURE
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs font-mono text-slate-200 break-all">{selected.url}</p>
-                  <p className="text-[11px] font-mono text-slate-500">
-                    Correlation ID: {selected.correlation_id ?? '-'}
-                  </p>
+                  )}
+                  <span className="ml-auto text-[11px] font-mono text-slate-500 truncate max-w-[240px]">
+                    ID: {selected.correlation_id ?? '-'}
+                  </span>
                 </div>
-                <div className="flex items-center gap-2">
+                <p className="text-xs font-mono text-slate-200 break-all">{selected.url}</p>
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     onClick={openScenarioModal}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white"
@@ -460,8 +565,34 @@ export function CapturesPage({
                     <BookmarkPlus className="w-3.5 h-3.5" /> Save as Scenario
                   </button>
                   <button
+                    onClick={() => void handleExplain()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-500/15 text-amber-300 hover:bg-amber-500/25 border border-amber-500/30"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" /> Explain
+                  </button>
+                  {selected.correlation_id && (
+                    <button
+                      onClick={() => void handleOpenTrace()}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs bg-slate-800 hover:bg-slate-700 text-slate-200"
+                    >
+                      <GitBranch className="w-3.5 h-3.5" /> Trace
+                    </button>
+                  )}
+                  <button
+                    onClick={() => void handleExportCurl()}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs bg-slate-800 hover:bg-slate-700 text-slate-200"
+                  >
+                    <Terminal className="w-3.5 h-3.5" /> cURL
+                  </button>
+                  <button
+                    onClick={() => void handleExportMarkdown()}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs bg-slate-800 hover:bg-slate-700 text-slate-200"
+                  >
+                    <FileText className="w-3.5 h-3.5" /> Bug Report
+                  </button>
+                  <button
                     onClick={() => void handleDeleteCapture(selected.id)}
-                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10"
+                    className="ml-auto p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10"
                     aria-label="Delete capture"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -567,6 +698,17 @@ export function CapturesPage({
                 className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
               />
             </div>
+            <div>
+              <label className="block text-xs text-slate-300 mb-1">
+                Ignored JSON Paths (comma-separated, supports *)
+              </label>
+              <input
+                value={scIgnored}
+                onChange={(e) => setScIgnored(e.target.value)}
+                placeholder="orderId, correlationId, items.*.id"
+                className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs font-mono text-white"
+              />
+            </div>
             <AssertionBuilder rules={scRules} onChange={setScRules} />
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -586,6 +728,100 @@ export function CapturesPage({
             </div>
           </form>
         </Modal>
+      )}
+
+      {curlModalOpen && (
+        <Modal title="Import cURL Command" onClose={() => setCurlModalOpen(false)}>
+          <form onSubmit={(e) => void handleImportCurl(e)} className="space-y-4">
+            <textarea
+              rows={6}
+              required
+              value={curlInput}
+              onChange={(e) => setCurlInput(e.target.value)}
+              className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs font-mono text-slate-100"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCurlModalOpen(false)}
+                className="px-4 py-2 rounded-lg text-xs text-slate-300 hover:bg-slate-800"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={importingCurl}
+                className="px-4 py-2 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white"
+              >
+                {importingCurl ? 'Parsing...' : 'Parse into Runner'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {exportModal && (
+        <Modal title={exportModal.title} onClose={() => setExportModal(null)}>
+          <div className="space-y-3">
+            <div className="flex justify-end">
+              <CopyButton text={exportModal.text} label="Copy to Clipboard" />
+            </div>
+            <pre className="rounded-lg bg-slate-950 border border-slate-800 p-4 text-xs font-mono text-slate-200 overflow-auto max-h-96 whitespace-pre-wrap">
+              {exportModal.text}
+            </pre>
+          </div>
+        </Modal>
+      )}
+
+      {traceModal && (
+        <Modal title={`Correlation Trace: ${traceModal.rootCorrelationId}`} onClose={() => setTraceModal(null)}>
+          <div className="space-y-4">
+            <div className="flex items-center gap-4 text-xs text-slate-400 font-mono">
+              <span>{traceModal.count} event(s)</span>
+              <span>Total duration: {traceModal.totalDurationMs} ms</span>
+            </div>
+            <div className="space-y-2.5">
+              {traceModal.events.map((ev) => {
+                const dur = Number(ev.duration_ms ?? 0);
+                const pctWidth = Math.max(4, Math.round((dur / maxTraceMs) * 100));
+                const isReplay = String(ev.correlation_id ?? '').endsWith('-replay');
+                return (
+                  <div key={ev.id} className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <MethodBadge method={ev.method} />
+                      <StatusBadge status={ev.response_status} />
+                      {isReplay && (
+                        <span className="px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 text-[10px] font-semibold">
+                          REPLAY
+                        </span>
+                      )}
+                      <span className="font-mono text-slate-200 truncate">{ev.url}</span>
+                      <span className="ml-auto font-mono text-slate-400">{dur} ms</span>
+                    </div>
+                    <div className="w-full h-2.5 rounded-full bg-slate-900 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full ${ev.is_failure ? 'bg-rose-500' : 'bg-emerald-500'}`}
+                        style={{ width: `${pctWidth}%` }}
+                      />
+                    </div>
+                    <p className="text-[10px] font-mono text-slate-500">
+                      {new Date(ev.created_at).toLocaleString()} | {ev.correlation_id}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {explainOpen && (
+        <ExplainModal
+          result={explainResult}
+          loading={explainLoading}
+          error={explainError}
+          onClose={() => setExplainOpen(false)}
+        />
       )}
     </div>
   );

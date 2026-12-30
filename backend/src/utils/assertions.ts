@@ -65,7 +65,7 @@ export function normalizeAssertions(raw: unknown): {
   return { assertions, invalidCount };
 }
 
-function getByPath(root: unknown, path?: string): { exists: boolean; value: unknown } {
+export function getByPath(root: unknown, path?: string): { exists: boolean; value: unknown } {
   if (!path) return { exists: false, value: undefined };
 
   const segments = path

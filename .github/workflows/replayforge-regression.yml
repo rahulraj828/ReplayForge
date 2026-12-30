@@ -1,0 +1,33 @@
+name: ReplayForge API Regression
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  api-regression:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run ReplayForge regression suite
+        env:
+          REPLAYFORGE_API_URL: ${{ vars.REPLAYFORGE_API_URL || 'http://localhost:5000' }}
+          REPLAYFORGE_TARGET_BASE_URL: ${{ vars.REPLAYFORGE_TARGET_BASE_URL || '' }}
+        run: node ci/run-regression.mjs --report ci-report.json
+
+      - name: Upload regression report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: replayforge-ci-report
+          path: ci-report.json

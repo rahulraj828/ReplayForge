@@ -1,0 +1,54 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: replayforge-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: replayforge
+      POSTGRES_PASSWORD: replayforge_password
+      POSTGRES_DB: replayforge_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./backend/db/init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U replayforge -d replayforge_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build: ./backend
+    container_name: replayforge-backend
+    restart: unless-stopped
+    environment:
+      PORT: 5000
+      DATABASE_URL: postgresql://replayforge:replayforge_password@postgres:5432/replayforge_db
+    ports:
+      - "5000:5000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  mock-target:
+    build: ./backend
+    container_name: replayforge-mock-target
+    restart: unless-stopped
+    environment:
+      MOCK_PORT: 5001
+    ports:
+      - "5001:5001"
+    command: ["node", "dist/mock-target.js"]
+
+  frontend:
+    build: ./frontend
+    container_name: replayforge-frontend
+    restart: unless-stopped
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:

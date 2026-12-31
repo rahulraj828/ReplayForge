@@ -8,7 +8,8 @@ on:
   workflow_dispatch:
 
 jobs:
-  api-regression:
+  build-and-test:
+    name: Build & Unit Tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -17,17 +18,65 @@ jobs:
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+
+      - name: Install & build backend
+        working-directory: backend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Run Vitest unit tests
+        working-directory: backend
+        run: npm test
+
+      - name: Install & build frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+  api-regression:
+    name: Live API Regression
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    env:
+      REPLAYFORGE_API_URL: ${{ secrets.REPLAYFORGE_API_URL }}
+      REPLAYFORGE_TARGET_BASE_URL: ${{ secrets.REPLAYFORGE_TARGET_BASE_URL }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Check live API URL
+        id: check_url
+        shell: bash
+        run: |
+          if [ -n "$REPLAYFORGE_API_URL" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping live regression: REPLAYFORGE_API_URL secret is not set yet."
+          fi
 
       - name: Run ReplayForge regression suite
-        env:
-          REPLAYFORGE_API_URL: ${{ vars.REPLAYFORGE_API_URL || 'http://localhost:5000' }}
-          REPLAYFORGE_TARGET_BASE_URL: ${{ vars.REPLAYFORGE_TARGET_BASE_URL || '' }}
-        run: node ci/run-regression.mjs --report ci-report.json
+        if: steps.check_url.outputs.enabled == 'true'
+        run: node ci/run-regression.mjs --report ci-report.json --junit junit-report.xml
 
       - name: Upload regression report
-        if: always()
+        if: always() && steps.check_url.outputs.enabled == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: replayforge-ci-report
-          path: ci-report.json
+          name: replayforge-regression-report
+          if-no-files-found: ignore
+          path: |
+            ci-report.json
+            junit-report.xml

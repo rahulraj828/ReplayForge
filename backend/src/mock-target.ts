@@ -105,7 +105,7 @@ app.get('/api/slow', async (req: Request, res: Response) => {
   res.json({ status: 'ok', delayedMs: delayMs });
 });
 
-const PORT = Number(process.env.MOCK_PORT || 5001);
+const PORT = Number(process.env.MOCK_PORT || process.env.PORT || 5001);
 app.listen(PORT, () => {
   console.log(`Sample Buggy Target API running on http://localhost:${PORT} (bugMode=${bugMode})`);
 });

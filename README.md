@@ -6,9 +6,6 @@ https://github.com/user-attachments/assets/20d96df7-6ac3-4da0-a84f-e45935e33768
 
 **A Backend Failure Reproduction and Automated API Regression Testing Platform**
 
-BS CSDA Thesis Project (2026-27), Indian Institute of Technology (IIT) Patna
-- **Student:** Rahul Raj (`2312RES992`)
-- **Supervisor:** Manish Kumar, Senior Associate at Cognizant
 
 ---
 

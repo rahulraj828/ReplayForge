@@ -23,8 +23,8 @@ import type {
   WorkflowStep,
 } from '../types';
 
-export const API_BASE = 'http://localhost:5000/api';
-export const MOCK_BASE = 'http://localhost:5001';
+export const API_BASE = ((import.meta.env.VITE_API_BASE as string | undefined)?.trim() || 'http://localhost:5000/api').replace(/\/+$/, '');
+export const MOCK_BASE = ((import.meta.env.VITE_MOCK_BASE as string | undefined)?.trim() || 'http://localhost:5001').replace(/\/+$/, '');
 
 export const api = axios.create({
   baseURL: API_BASE,
